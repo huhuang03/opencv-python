@@ -7,7 +7,41 @@ import subprocess
 import re
 import sysconfig
 import platform
+from typing import Optional, Tuple, List
+
 from skbuild import cmaker, setup
+
+
+def _split_define(src) -> Optional[Tuple[str, str]]:
+    p = re.compile('-D(.*)=(.*)')
+    m = p.match(src)
+    if m is not None:
+        key = m.group(1)
+        value = m.group(2)
+        return key, value
+    return None
+
+
+def _merge_item(src: Tuple[str, str]) -> str:
+    return f"-D{src[0]}={src[1]}"
+
+
+def _override_cmake_option_by_arg(src: List[str]) -> List[str]:
+    collection = []
+    for item in sys.argv[1:]:
+        collection.append(_split_define(item))
+    to_insert = []
+    for item in collection:
+        found = False
+        for index, src_item in enumerate(src):
+            _src_item = _split_define(src_item)
+            if _src_item is not None and _src_item[0] == item[0]:
+                found = True
+                src[index] = _merge_item(item)
+        if not found:
+            to_insert.append(item)
+    src.extend(_merge_item(item) for item in to_insert)
+    return src
 
 
 def main():
@@ -97,8 +131,8 @@ def main():
 
     package_data = {
         "cv2": ["*%s" % sysconfig.get_config_vars().get("SO"), "version.py"]
-        + (["*.dll"] if os.name == "nt" else [])
-        + ["LICENSE.txt", "LICENSE-3RD-PARTY.txt"],
+               + (["*.dll"] if os.name == "nt" else [])
+               + ["LICENSE.txt", "LICENSE-3RD-PARTY.txt"],
         "cv2.data": ["*.xml"],
     }
 
@@ -106,31 +140,32 @@ def main():
     # Path regexes with forward slashes relative to CMake install dir.
     rearrange_cmake_output_data = {
         "cv2": (
-            [r"bin/opencv_videoio_ffmpeg\d{4}%s\.dll" % ("_64" if is64 else "")]
-            if os.name == "nt"
-            else []
-        )
-        +
-        # In Windows, in python/X.Y/<arch>/; in Linux, in just python/X.Y/.
-        # Naming conventions vary so widely between versions and OSes
-        # had to give up on checking them.
-        # If not specifying PY_LIMITED_API, the Python sources go under python/cv2/python-3.MINOR_VERSION/ instead of python/cv2/python-3/
-        [
-            r"python/cv2/python-%s*/cv2.*"
-            % (sys.version_info[0]) if 'CMAKE_ARGS' in os.environ and "-DPYTHON3_LIMITED_API=ON" in os.environ['CMAKE_ARGS']
-            else r"python/cv2/python-%s.*/cv2.*"
-            % (sys.version_info[0])
-        ]
-        +
-        [
-            r"python/cv2/__init__.py"
-        ]
-        +
-        [
-            r"python/cv2/.*config.*.py"
-        ]
-        +
-        [ r"python/cv2/py.typed" ] if sys.version_info >= (3, 6) else []
+                   [r"bin/opencv_videoio_ffmpeg\d{4}%s\.dll" % ("_64" if is64 else "")]
+                   if os.name == "nt"
+                   else []
+               )
+               +
+               # In Windows, in python/X.Y/<arch>/; in Linux, in just python/X.Y/.
+               # Naming conventions vary so widely between versions and OSes
+               # had to give up on checking them.
+               # If not specifying PY_LIMITED_API, the Python sources go under python/cv2/python-3.MINOR_VERSION/ instead of python/cv2/python-3/
+               [
+                   r"python/cv2/python-%s*/cv2.*"
+                   % (sys.version_info[0]) if 'CMAKE_ARGS' in os.environ and "-DPYTHON3_LIMITED_API=ON" in os.environ[
+                       'CMAKE_ARGS']
+                   else r"python/cv2/python-%s.*/cv2.*"
+                        % (sys.version_info[0])
+               ]
+               +
+               [
+                   r"python/cv2/__init__.py"
+               ]
+               +
+               [
+                   r"python/cv2/.*config.*.py"
+               ]
+               +
+               [r"python/cv2/py.typed"] if sys.version_info >= (3, 6) else []
         ,
         "cv2.data": [  # OPENCV_OTHER_INSTALL_PATH
             ("etc" if os.name == "nt" else "share/opencv4") + r"/haarcascades/.*\.xml"
@@ -163,50 +198,50 @@ def main():
     )
 
     cmake_args = (
-        (ci_cmake_generator if is_CI_build else [])
-        + [
-            # skbuild inserts PYTHON_* vars. That doesn't satisfy opencv build scripts in case of Py3
-            "-DPYTHON3_EXECUTABLE=%s" % sys.executable,
-            "-DPYTHON_DEFAULT_EXECUTABLE=%s" % sys.executable,
-            "-DPYTHON3_INCLUDE_DIR=%s" % python_include_dir,
-            "-DPYTHON3_LIBRARY=%s" % python_lib_path,
-            "-DBUILD_opencv_python3=ON",
-            "-DBUILD_opencv_python2=OFF",
-            # Disable the Java build by default as it is not needed
-            "-DBUILD_opencv_java=%s" % build_java,
-            # Relative dir to install the built module to in the build tree.
-            # The default is generated from sysconfig, we'd rather have a constant for simplicity
-            "-DOPENCV_PYTHON3_INSTALL_PATH=python",
-            # Otherwise, opencv scripts would want to install `.pyd' right into site-packages,
-            # and skbuild bails out on seeing that
-            "-DINSTALL_CREATE_DISTRIB=ON",
-            # See opencv/CMakeLists.txt for options and defaults
-            "-DBUILD_opencv_apps=OFF",
-            "-DBUILD_opencv_freetype=OFF",
-            "-DBUILD_SHARED_LIBS=OFF",
-            "-DBUILD_TESTS=OFF",
-            "-DBUILD_PERF_TESTS=OFF",
-            "-DBUILD_DOCS=OFF",
-            "-DPYTHON3_LIMITED_API=ON",
-            "-DBUILD_OPENEXR=ON",
-        ]
-        + (
-            # CMake flags for windows/arm64 build
-            ["-DCMAKE_GENERATOR_PLATFORM=ARM64",
-             # Emulated cmake requires following flags to correctly detect
-             # target architecture for windows/arm64 build
-             "-DOPENCV_WORKAROUND_CMAKE_20989=ON",
-             "-DCMAKE_SYSTEM_PROCESSOR=ARM64"]
-            if platform.machine() == "ARM64" and sys.platform == "win32"
-            # If it is not defined 'linker flags: /machine:X86' on Windows x64
-            else ["-DCMAKE_GENERATOR_PLATFORM=x64"] if is64 and sys.platform == "win32"
-            else []
-          )
-        + (
-            ["-DOPENCV_EXTRA_MODULES_PATH=" + os.path.abspath("opencv_contrib/modules")]
-            if build_contrib
-            else []
-        )
+            (ci_cmake_generator if is_CI_build else [])
+            + [
+                # skbuild inserts PYTHON_* vars. That doesn't satisfy opencv build scripts in case of Py3
+                "-DPYTHON3_EXECUTABLE=%s" % sys.executable,
+                "-DPYTHON_DEFAULT_EXECUTABLE=%s" % sys.executable,
+                "-DPYTHON3_INCLUDE_DIR=%s" % python_include_dir,
+                "-DPYTHON3_LIBRARY=%s" % python_lib_path,
+                "-DBUILD_opencv_python3=ON",
+                "-DBUILD_opencv_python2=OFF",
+                # Disable the Java build by default as it is not needed
+                "-DBUILD_opencv_java=%s" % build_java,
+                # Relative dir to install the built module to in the build tree.
+                # The default is generated from sysconfig, we'd rather have a constant for simplicity
+                "-DOPENCV_PYTHON3_INSTALL_PATH=python",
+                # Otherwise, opencv scripts would want to install `.pyd' right into site-packages,
+                # and skbuild bails out on seeing that
+                "-DINSTALL_CREATE_DISTRIB=ON",
+                # See opencv/CMakeLists.txt for options and defaults
+                "-DBUILD_opencv_apps=OFF",
+                "-DBUILD_opencv_freetype=OFF",
+                "-DBUILD_SHARED_LIBS=OFF",
+                "-DBUILD_TESTS=OFF",
+                "-DBUILD_PERF_TESTS=OFF",
+                "-DBUILD_DOCS=OFF",
+                "-DPYTHON3_LIMITED_API=ON",
+                "-DBUILD_OPENEXR=ON",
+            ]
+            + (
+                # CMake flags for windows/arm64 build
+                ["-DCMAKE_GENERATOR_PLATFORM=ARM64",
+                 # Emulated cmake requires following flags to correctly detect
+                 # target architecture for windows/arm64 build
+                 "-DOPENCV_WORKAROUND_CMAKE_20989=ON",
+                 "-DCMAKE_SYSTEM_PROCESSOR=ARM64"]
+                if platform.machine() == "ARM64" and sys.platform == "win32"
+                # If it is not defined 'linker flags: /machine:X86' on Windows x64
+                else ["-DCMAKE_GENERATOR_PLATFORM=x64"] if is64 and sys.platform == "win32"
+                else []
+            )
+            + (
+                ["-DOPENCV_EXTRA_MODULES_PATH=" + os.path.abspath("opencv_contrib/modules")]
+                if build_contrib
+                else []
+            )
     )
 
     if build_headless:
@@ -217,7 +252,7 @@ def main():
         # see: https://github.com/skvark/opencv-python/issues/263
         # see: https://github.com/opencv/opencv-python/issues/771
         cmake_args.append("-DWITH_MSMF=OFF")
-        cmake_args.append("-DWITH_OBSENSOR=OFF") # Orbbec cameras backend uses MSMF API
+        cmake_args.append("-DWITH_OBSENSOR=OFF")  # Orbbec cameras backend uses MSMF API
 
     if sys.platform.startswith("linux") and not is64 and "bdist_wheel" in sys.argv:
         subprocess.check_call("patch -p0 < patches/patchOpenEXR", shell=True)
@@ -226,9 +261,9 @@ def main():
     if is_CI_build:
 
         if (
-            not build_headless
-            and "bdist_wheel" in sys.argv
-            and sys.platform.startswith("linux")
+                not build_headless
+                and "bdist_wheel" in sys.argv
+                and sys.platform.startswith("linux")
         ):
             cmake_args.append("-DWITH_QT=5")
             subprocess.check_call("patch -p1 < patches/patchQtPlugins", shell=True)
@@ -310,7 +345,9 @@ def main():
         cmake_source_dir=cmake_source_dir,
     )
 
-    print("OpenCV is raising funds to keep the library free for everyone, and we need the support of the entire community to do it. Donate to OpenCV on GitHub:\nhttps://github.com/sponsors/opencv\n")
+    print(
+        "OpenCV is raising funds to keep the library free for everyone, and we need the support of the entire community to do it. Donate to OpenCV on GitHub:\nhttps://github.com/sponsors/opencv\n")
+
 
 class RearrangeCMakeOutput:
     """
@@ -357,17 +394,17 @@ class RearrangeCMakeOutput:
         cls._setuptools_wrap = None
 
     def _classify_installed_files_override(
-        self,
-        install_paths,
-        package_data,
-        package_prefixes,
-        py_modules,
-        new_py_modules,
-        scripts,
-        new_scripts,
-        data_files,
-        cmake_source_dir,
-        cmake_install_reldir,
+            self,
+            install_paths,
+            package_data,
+            package_prefixes,
+            py_modules,
+            new_py_modules,
+            scripts,
+            new_scripts,
+            data_files,
+            cmake_source_dir,
+            cmake_install_reldir,
     ):
         """
             From all CMake output, we're only interested in a few files
@@ -399,7 +436,8 @@ class RearrangeCMakeOutput:
         print("Copying files from CMake output")
 
         # add lines from the old __init__.py file to the config file
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scripts', '__init__.py'), 'r') as custom_init:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scripts', '__init__.py'),
+                  'r') as custom_init:
             custom_init_data = custom_init.read()
 
         # OpenCV generates config with different name for case with PYTHON3_LIMITED_API=ON
