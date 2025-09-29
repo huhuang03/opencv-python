@@ -1,47 +1,14 @@
 import io
 import os
 import os.path
-import sys
+import platform
+import re
 import runpy
 import subprocess
-import re
+import sys
 import sysconfig
-import platform
-from typing import Optional, Tuple, List
 
 from skbuild import cmaker, setup
-
-
-def _split_define(src) -> Optional[Tuple[str, str]]:
-    p = re.compile('-D(.*)=(.*)')
-    m = p.match(src)
-    if m is not None:
-        key = m.group(1)
-        value = m.group(2)
-        return key, value
-    return None
-
-
-def _merge_item(src: Tuple[str, str]) -> str:
-    return f"-D{src[0]}={src[1]}"
-
-
-def _override_cmake_option_by_arg(src: List[str]) -> List[str]:
-    collection = []
-    for item in sys.argv[1:]:
-        collection.append(_split_define(item))
-    to_insert = []
-    for item in collection:
-        found = False
-        for index, src_item in enumerate(src):
-            _src_item = _split_define(src_item)
-            if _src_item is not None and _src_item[0] == item[0]:
-                found = True
-                src[index] = _merge_item(item)
-        if not found:
-            to_insert.append(item)
-    src.extend(_merge_item(item) for item in to_insert)
-    return src
 
 
 def main():
@@ -58,6 +25,7 @@ def main():
 
     # NOTE: since 2.3.0 numpy upgraded from manylinux2014 to manylinux_2_28
     # see https://numpy.org/doc/stable/release/2.3.0-notes.html#numpy-2-3-0-release-notes
+    # please handle the situation: python is a host(target) env, so need check that requires.
     install_requires = [
         'numpy<2.0; python_version<"3.9"',
         'numpy(>=2, <2.3.0); python_version>="3.9"',

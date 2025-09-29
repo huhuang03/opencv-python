@@ -1,0 +1,7 @@
+python -m build -w
+
+will parse the ~pyproject.toml~, then invoke the _build_backend then will invoke the setuptools.build_wheel, then invokde the setup.py
+
+And setup.py will call scikit-build, then call the cmake to in ~opencv~
+
+And setup.py will rerange/repackage the output to a wheel pkg
